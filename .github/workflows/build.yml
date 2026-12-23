@@ -65,6 +65,29 @@ jobs:
             echo "::notice::Releasing v$VERSION from ${SHA:0:7}"
           fi
 
+      - name: Android signing secrets
+        if: steps.v.outputs.release == 'true'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          F="$RUNNER_TEMP/check.jks"
+          trap 'rm -f "$F"' EXIT
+          if [ -z "$KEYSTORE" ] || ! printf '%s' "$KEYSTORE" | tr -d ' \r\n\t' | base64 -d > "$F" 2>/dev/null; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is missing or is not base64 text."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$F" -storepass "$KEYSTORE_PASSWORD" > /dev/null 2>&1; then
+            echo "::error::The keystore did not open: ANDROID_KEYSTORE_PASSWORD is wrong, or ANDROID_KEYSTORE_BASE64 is another file."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$F" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::ANDROID_KEY_ALIAS is not a key in this keystore."
+            exit 1
+          fi
+          echo "Android signing key opens."
+
   checks:
     name: Lint & tests
     needs: plan
@@ -186,7 +209,7 @@ jobs:
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$A"
             done
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" \
-              -f target_commitish="$GITHUB_SHA" -F body=@notes.md -F prerelease="$PRE" > /dev/null
+              -f tag_name="v$VERSION" -f target_commitish="$GITHUB_SHA" -F body=@notes.md -F prerelease="$PRE" > /dev/null
           fi
           echo "id=$ID" >> "$GITHUB_OUTPUT"
 
@@ -347,5 +370,17 @@ jobs:
           for want in latest.json '_x64-setup.exe$' '_universal.dmg$' '_android_universal.apk$'; do
             echo "$ASSETS" | grep -q -- "$want" || { echo "::error::Missing release asset matching $want"; exit 1; }
           done
+          # Point the updater at the plain download links instead of the rate-limited API.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets?per_page=100" > assets.json
+          LATEST_ID=$(jq -r '.[] | select(.name == "latest.json").id' assets.json)
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$LATEST_ID" > raw.json
+          jq --slurpfile a assets.json --arg base "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" '
+            ($a[0] | map({key: (.id | tostring), value: .name}) | from_entries) as $names
+            | .platforms |= map_values((.url | split("/") | last) as $f | .url = "\($base)/\($names[$f] // $f)")' raw.json > latest.json
+          jq -e --arg base "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/" --slurpfile a assets.json '
+            ($a[0] | map(.name)) as $n | [.platforms[].url | startswith($base) and (ltrimstr($base) as $f | $n | index($f) != null)] | length > 0 and all' latest.json
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$LATEST_ID"
+          curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" --data-binary @latest.json \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$ID/assets?name=latest.json" > /dev/null
           [ "$PRE" = "true" ] && LATEST=false || LATEST=true
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest="$LATEST" --jq .html_url
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -f tag_name="v$VERSION" -F draft=false -f make_latest="$LATEST" --jq .html_url
