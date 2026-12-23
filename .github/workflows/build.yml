@@ -199,7 +199,7 @@ jobs:
           - platform: windows-latest
             args: ""
             label: Windows
-          - platform: macos-latest
+          - platform: macos-15-intel
             args: "--target universal-apple-darwin"
             label: macOS
     name: ${{ matrix.label }}
@@ -221,7 +221,7 @@ jobs:
           cache-dependency-path: app/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-15-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri -> target
