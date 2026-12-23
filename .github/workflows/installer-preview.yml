@@ -27,10 +27,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: app
       - id: exe
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: app/src-tauri/target/release/mTask.exe
-          key: exe-${{ hashFiles('app/src-tauri/src/**', 'app/src/**', 'app/src-tauri/Cargo.lock') }}
+          key: exe-${{ hashFiles('app/src-tauri/src/**', 'app/src/**', 'app/src-tauri/tauri.conf.json') }}
       - uses: dtolnay/rust-toolchain@stable
         if: steps.exe.outputs.cache-hit != 'true'
       - uses: swatinem/rust-cache@v2
@@ -42,12 +42,17 @@ jobs:
         working-directory: app
         shell: bash
         run: pnpm tauri build --no-bundle > ../build.log 2>&1 || { grep -aE '^error' ../build.log | head; exit 1; }
+      - uses: actions/cache/save@v5
+        if: steps.exe.outputs.cache-hit != 'true'
+        with:
+          path: app/src-tauri/target/release/mTask.exe
+          key: ${{ steps.exe.outputs.cache-primary-key }}
       - name: Installers
         working-directory: app
         shell: bash
         run: |
           for v in 1.5.0 1.6.0; do
-            pnpm tauri bundle --bundles nsis --config "{\"version\":\"$v\",\"bundle\":{\"createUpdaterArtifacts\":false}}" 2>&1 | grep -aiE 'warn|error|finished|setup' | tail -20
+            pnpm tauri bundle --bundles nsis --config "{\"version\":\"$v\",\"bundle\":{\"createUpdaterArtifacts\":false}}" 2>&1 | tail -40 | cut -c1-300
           done
           ls -la src-tauri/target/release/bundle/nsis
       - name: Try them
