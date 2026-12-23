@@ -254,7 +254,7 @@ jobs:
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/local/share/chromium /usr/local/lib/node_modules
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/local/share/chromium
           sudo docker image prune -af >/dev/null 2>&1 || true
       - uses: actions/checkout@v7
         with:
