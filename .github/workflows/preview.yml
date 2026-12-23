@@ -96,6 +96,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ls -R out | head -40
-          git init -q --object-format=sha1 imgs && cd imgs && cp -r ../out/. . && cp ../app/smoke/*.png . 2>/dev/null; git add -A
+          git clone -q --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" imgs
+          cd imgs && git checkout -q --orphan widget-images && git rm -rfq . && cp -r ../out/. .
+          cp ../app/smoke/*.png . 2>/dev/null || true
+          git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "images"
           git push -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/widget-images
