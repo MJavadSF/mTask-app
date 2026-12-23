@@ -89,11 +89,13 @@ jobs:
             sleep 6
             adb logcat -d | grep -E "widget previews|AndroidRuntime|WidgetPreview" | tail -40 || true
             adb pull /sdcard/Android/data/ir.mjavadsf.mtask/files/widgets out/ || true
+            cd app && bash .github/scripts/android-smoke.sh "$APK"
       - name: Keep the images
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ls -R out | head -40
-          git init -q --object-format=sha1 imgs && cd imgs && cp -r ../out/. . && git add -A
+          git init -q --object-format=sha1 imgs && cd imgs && cp -r ../out/. . && cp ../app/smoke/*.png . 2>/dev/null; git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "images"
           git push -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/widget-images
