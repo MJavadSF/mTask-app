@@ -30,7 +30,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: app/src-tauri/target/release/mTask.exe
-          key: exe-${{ hashFiles('app/src-tauri/src/**', 'app/src/**', 'app/src-tauri/tauri.conf.json') }}
+          key: exe-${{ hashFiles('app/src-tauri/src/**', 'app/src/**', 'app/src-tauri/Cargo.lock') }}
       - uses: dtolnay/rust-toolchain@stable
         if: steps.exe.outputs.cache-hit != 'true'
       - uses: swatinem/rust-cache@v2
@@ -71,3 +71,4 @@ jobs:
           cd imgs && git checkout -q --orphan widget-images && git rm -rfq . && cp ../app/shots/*.png . && git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "images"
           git push -qf origin HEAD:refs/heads/widget-images
+# run 3
