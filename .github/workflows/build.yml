@@ -1,0 +1,343 @@
+name: Build & release
+
+# Builds mTask from the private source repo and publishes the installers here,
+# where they are public: download links and in-app auto-update read from this repo.
+# Every 30 minutes it checks the source's main branch; a version with no published
+# release is built and released automatically. "Run workflow" does the same at once.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if the last attempt for this commit failed
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  SOURCE_REPO: MJavadSF/mTask
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.v.outputs.release }}
+      version: ${{ steps.v.outputs.version }}
+      sha: ${{ steps.v.outputs.sha }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - id: v
+        name: Is the source's version released yet?
+        shell: bash
+        env:
+          SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: |
+          if [ -z "$SOURCE_TOKEN" ]; then
+            echo "::error::SOURCE_TOKEN secret is missing (a token that can read $SOURCE_REPO)."
+            exit 1
+          fi
+          SHA=$(GH_TOKEN=$SOURCE_TOKEN gh api "repos/$SOURCE_REPO/commits/main" --jq .sha)
+          VERSION=$(GH_TOKEN=$SOURCE_TOKEN gh api "repos/$SOURCE_REPO/contents/package.json?ref=$SHA" --jq .content | base64 -d | jq -r .version)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          [[ "$VERSION" == *-* ]] && echo "prerelease=true" >> "$GITHUB_OUTPUT" || echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          RELEASES=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          PUBLISHED=$(echo "$RELEASES" | jq "[.[] | select(.tag_name == \"v$VERSION\" and (.draft | not))] | length")
+          TRIED=$(echo "$RELEASES" | jq -r "[.[] | select(.tag_name == \"v$VERSION\" and .draft)][0].body // \"\"" | grep -c "source:$SHA" || true)
+          if [ "$PUBLISHED" != "0" ]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::v$VERSION is already released."
+          elif [ "$TRIED" != "0" ] && [ "$FORCE" != "true" ]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::A build of v$VERSION from this commit already failed. Fix it in the source, or use Run workflow to retry."
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Releasing v$VERSION from ${SHA:0:7}"
+          fi
+
+  checks:
+    name: Lint & tests
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.plan.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: app
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - name: System packages for Tauri
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev >/dev/null
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+      - name: Checks (only summaries are printed, so source code stays out of this public log)
+        working-directory: app
+        shell: bash
+        env:
+          TZ: Asia/Tehran
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          CONF=$(jq -r .version src-tauri/tauri.conf.json)
+          CARGO=$(grep -m1 '^version' src-tauri/Cargo.toml | cut -d '"' -f2)
+          if [ "$CONF" != "$VERSION" ] || [ "$CARGO" != "$VERSION" ]; then
+            echo "::error::Versions differ: package.json=$VERSION, tauri.conf.json=$CONF, Cargo.toml=$CARGO"
+            exit 1
+          fi
+          SUMMARY='error\[E[0-9]+\]|^error|error TS[0-9]+|Tests +[0-9]|Test Files|FAIL|test result|Found [0-9]+ error|ERR_PNPM'
+          step() {
+            local name=$1; shift
+            if "$@" > "$RUNNER_TEMP/out.txt" 2>&1; then
+              echo "✓ $name"
+            else
+              echo "::error::$name failed"
+              grep -E "$SUMMARY" "$RUNNER_TEMP/out.txt" | cut -c1-220 | head -40 || true
+              exit 1
+            fi
+          }
+          step "Install" pnpm install --frozen-lockfile
+          step "Lint" pnpm lint
+          step "Type check" pnpm typecheck
+          step "Frontend tests" pnpm test
+          step "Frontend build" pnpm vite build
+          cd src-tauri
+          step "Rust format" cargo fmt --check
+          step "Clippy" cargo clippy --all-targets -- -D warnings
+          step "Rust tests" cargo test
+
+  draft:
+    name: Draft release
+    needs: [plan, checks]
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.r.outputs.id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.plan.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: app
+          sparse-checkout: CHANGELOG.md
+      - id: r
+        name: Create (or reuse) the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PRE: ${{ needs.plan.outputs.prerelease }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          NOTES=""
+          if [ -f app/CHANGELOG.md ]; then
+            NOTES=$(awk -v v="$VERSION" '
+              $0 ~ "^## \\[?"v"\\]?( |$)" {f=1; next}
+              f && /^## / {exit}
+              f {print}' app/CHANGELOG.md)
+          fi
+          {
+            echo "## ام‌تسک $VERSION"
+            echo
+            if [ -n "$NOTES" ]; then echo "$NOTES"; echo; fi
+            echo "### نصب"
+            echo
+            echo '**ویندوز:** فایل `mTask_*_x64-setup.exe` را دانلود و نصب کنید (یا `.msi`).'
+            echo
+            echo '**مک (Apple Silicon و Intel):** فایل `mTask_*_universal.dmg` را باز کنید و برنامه را به Applications بکشید. این نسخه امضای اپل ندارد؛ بار اول روی برنامه راست‌کلیک کنید و «Open» را بزنید، یا در ترمینال: `xattr -cr /Applications/mTask.app`'
+            echo
+            echo '**اندروید:** فایل `mTask_*_android_universal.apk` را نصب کنید.'
+            echo
+            echo "نسخه‌های نصب‌شده خودشان به‌روز می‌شوند. داده‌ها و بکاپ‌ها با به‌روزرسانی یا نصب دوباره پاک نمی‌شوند."
+            echo
+            echo "<!-- source:$SHA -->"
+          } > notes.md
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq "[.[] | select(.tag_name == \"v$VERSION\" and .draft)][0].id // empty")
+          if [ -z "$ID" ]; then
+            ID=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="v$VERSION" -f target_commitish="$GITHUB_SHA" \
+              -f name="ام‌تسک $VERSION" -F body=@notes.md -F draft=true -F prerelease="$PRE" --jq .id)
+          else
+            for A in $(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" --jq '.[].id'); do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$A"
+            done
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" \
+              -f target_commitish="$GITHUB_SHA" -F body=@notes.md -F prerelease="$PRE" > /dev/null
+          fi
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [plan, draft]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+            label: Windows
+          - platform: macos-latest
+            args: "--target universal-apple-darwin"
+            label: macOS
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.plan.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: app
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+        working-directory: app
+      - name: Updater signing key
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY secret is missing. Releases without it cannot auto-update installed apps."
+            exit 1
+          fi
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: app
+          releaseId: ${{ needs.draft.outputs.id }}
+          args: ${{ matrix.args }}
+
+  android:
+    name: Android
+    needs: [plan, draft, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/local/share/chromium /usr/local/lib/node_modules
+          sudo docker image prune -af >/dev/null 2>&1 || true
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.plan.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: app
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+        working-directory: app
+      - name: Android project
+        working-directory: app
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "NDK_HOME=$NDK_HOME" >> "$GITHUB_ENV"
+          pnpm tauri android init --ci
+          cp -r src-tauri/icons/android/. src-tauri/gen/android/app/src/main/res/
+          test -f src-tauri/gen/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+      - name: Build release APK
+        working-directory: app
+        run: pnpm tauri android build --apk --ci
+      - name: Sign and attach to the draft
+        working-directory: app
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ID: ${{ needs.draft.outputs.id }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS secrets are required."
+            exit 1
+          fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          UNSIGNED=$(find src-tauri/gen/android/app/build/outputs/apk -name "*universal*release*unsigned*.apk" | head -1)
+          [ -n "$UNSIGNED" ] || { echo "::error::Unsigned APK not found"; exit 1; }
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          "$BT/zipalign" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+          APK="mTask_${VERSION}_android_universal.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEYSTORE_PASSWORD" \
+            --out "$APK" "$RUNNER_TEMP/aligned.apk"
+          rm -f "$RUNNER_TEMP/release.jks"
+          "$BT/apksigner" verify "$APK"
+          curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary @"$APK" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$ID/assets?name=$APK" > /dev/null
+
+  publish:
+    name: Publish
+    needs: [plan, draft, build, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check assets, then publish (this creates the tag)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ID: ${{ needs.draft.outputs.id }}
+          PRE: ${{ needs.plan.outputs.prerelease }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          ASSETS=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" --jq '.[].name')
+          echo "$ASSETS"
+          for want in latest.json '_x64-setup.exe$' '_universal.dmg$' '_android_universal.apk$'; do
+            echo "$ASSETS" | grep -q -- "$want" || { echo "::error::Missing release asset matching $want"; exit 1; }
+          done
+          [ "$PRE" = "true" ] && LATEST=false || LATEST=true
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest="$LATEST" --jq .html_url
