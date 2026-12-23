@@ -1,0 +1,68 @@
+name: Installer preview
+on:
+  push:
+    branches: ["preview-*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: MJavadSF/mTask
+          ref: feat/v1.6
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+          path: app
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: app
+      - id: exe
+        uses: actions/cache@v5
+        with:
+          path: app/src-tauri/target/release/mTask.exe
+          key: exe-${{ hashFiles('app/src-tauri/src/**', 'app/src/**', 'app/src-tauri/Cargo.lock') }}
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.exe.outputs.cache-hit != 'true'
+      - uses: swatinem/rust-cache@v2
+        if: steps.exe.outputs.cache-hit != 'true'
+        with:
+          workspaces: app/src-tauri -> target
+      - name: App
+        if: steps.exe.outputs.cache-hit != 'true'
+        working-directory: app
+        shell: bash
+        run: pnpm tauri build --no-bundle > ../build.log 2>&1 || { grep -aE '^error' ../build.log | head; exit 1; }
+      - name: Installers
+        working-directory: app
+        shell: bash
+        run: |
+          for v in 1.5.0 1.6.0; do
+            pnpm tauri bundle --bundles nsis --config "{\"version\":\"$v\",\"bundle\":{\"createUpdaterArtifacts\":false}}" 2>&1 | grep -aiE 'warn|error|finished|setup' | tail -20
+          done
+          ls -la src-tauri/target/release/bundle/nsis
+      - name: Try them
+        working-directory: app
+        shell: pwsh
+        run: |
+          $d = "$PWD\src-tauri\target\release\bundle\nsis"
+          & .github/scripts/installer-test.ps1 -Old "$d\mTask_1.5.0_x64-setup.exe" -New "$d\mTask_1.6.0_x64-setup.exe" -Out "$PWD\shots"
+      - name: Keep the images
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone -q --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" imgs
+          cd imgs && git checkout -q --orphan widget-images && git rm -rfq . && cp ../app/shots/*.png . && git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "images"
+          git push -qf origin HEAD:refs/heads/widget-images
