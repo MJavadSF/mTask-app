@@ -154,7 +154,9 @@ jobs:
 
   draft:
     name: Draft release
-    needs: [plan, checks]
+    # builds start at once; a failed check stops the publishing, not the building
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     outputs:
       id: ${{ steps.r.outputs.id }}
@@ -190,9 +192,9 @@ jobs:
             echo
             echo '**ویندوز:** فایل `mTask_*_x64-setup.exe` را دانلود و نصب کنید (یا `.msi`).'
             echo
-            echo '**مک (Apple Silicon و Intel):** فایل `mTask_*_universal.dmg` را باز کنید و برنامه را به Applications بکشید. این نسخه امضای اپل ندارد؛ بار اول روی برنامه راست‌کلیک کنید و «Open» را بزنید، یا در ترمینال: `xattr -cr /Applications/mTask.app`'
+            echo '**مک (Apple Silicon، یعنی M1 به بعد):** فایل `mTask_*_aarch64.dmg` را باز کنید و برنامه را به Applications بکشید. این نسخه امضای اپل ندارد؛ بار اول روی برنامه راست‌کلیک کنید و «Open» را بزنید، یا در ترمینال: `xattr -cr /Applications/mTask.app`'
             echo
-            echo '**اندروید:** فایل `mTask_*_android_universal.apk` را نصب کنید.'
+            echo '**اندروید:** فایل `mTask_*_android_arm64.apk` را نصب کنید (گوشی‌های ۶۴ بیتی، اندروید ۷ به بالا).'
             echo
             echo "نسخه‌های نصب‌شده خودشان به‌روز می‌شوند. داده‌ها و بکاپ‌ها با به‌روزرسانی یا نصب دوباره پاک نمی‌شوند."
             echo
@@ -222,8 +224,8 @@ jobs:
           - platform: windows-latest
             args: ""
             label: Windows
-          - platform: macos-15-intel
-            args: "--target universal-apple-darwin"
+          - platform: macos-15
+            args: "--target aarch64-apple-darwin"
             label: macOS
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.platform }}
@@ -244,7 +246,7 @@ jobs:
           cache-dependency-path: app/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-15-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-15' && 'aarch64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri -> target
@@ -271,14 +273,9 @@ jobs:
 
   android:
     name: Android
-    needs: [plan, draft, build]
+    needs: [plan, draft]
     runs-on: ubuntu-latest
     steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/local/share/chromium
-          sudo docker image prune -af >/dev/null 2>&1 || true
       - uses: actions/checkout@v7
         with:
           repository: ${{ env.SOURCE_REPO }}
@@ -299,7 +296,7 @@ jobs:
           java-version: 21
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri -> target
@@ -315,7 +312,7 @@ jobs:
           test -f src-tauri/gen/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
       - name: Build release APK
         working-directory: app
-        run: pnpm tauri android build --apk --ci
+        run: pnpm tauri android build --apk --target aarch64 --ci
       - name: Sign and attach to the draft
         working-directory: app
         env:
@@ -343,7 +340,7 @@ jobs:
             exit 1
           fi
           "$BT/zipalign" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
-          APK="mTask_${VERSION}_android_universal.apk"
+          APK="mTask_${VERSION}_android_arm64.apk"
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEYSTORE_PASSWORD" \
             --out "$APK" "$RUNNER_TEMP/aligned.apk"
@@ -355,7 +352,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [plan, draft, build, android]
+    needs: [plan, checks, draft, build, android]
     runs-on: ubuntu-latest
     steps:
       - name: Check assets, then publish (this creates the tag)
@@ -367,7 +364,7 @@ jobs:
         run: |
           ASSETS=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" --jq '.[].name')
           echo "$ASSETS"
-          for want in latest.json '_x64-setup.exe$' '_universal.dmg$' '_android_universal.apk$'; do
+          for want in latest.json '_x64-setup.exe$' '_aarch64.dmg$' '_android_arm64.apk$'; do
             echo "$ASSETS" | grep -q -- "$want" || { echo "::error::Missing release asset matching $want"; exit 1; }
           done
           # Point the updater at the plain download links instead of the rate-limited API.
