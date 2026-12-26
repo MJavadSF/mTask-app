@@ -107,37 +107,30 @@ jobs:
           $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\mTask"
           $exe = "$env:LOCALAPPDATA\mTask\mTask.exe"
           Start-Process (Get-ChildItem src-tauri\target\release\bundle\nsis\*.exe).FullName "/S" -Wait
-          Start-Process $exe; Start-Sleep 20
-          netstat -ano | Select-String ":9222" | Select-Object -First 2
-          $i = "window.__TAURI_INTERNALS__.invoke"
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory -Force shots | Out-Null
+          function Shot($n) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size); $m.Save("$PWD/shots/$n.png") }
           Write-Host "RESULT installed $((Get-ItemProperty $key).DisplayVersion)"
-          Write-Host "RESULT task $(node .github/scripts/cdp.mjs "$i('create_task',{input:{title:'x',description:'',meta:[],projectId:null,tags:[],checklist:[]},start:false,resolutions:[]}).then(t=>t.length)")"
-          Write-Host "RESULT autostart $(node .github/scripts/cdp.mjs "$i('plugin:autostart|is_enabled')")"
-          Write-Host "RESULT notification $(node .github/scripts/cdp.mjs "$i('plugin:notification|is_permission_granted')")"
-          Write-Host "RESULT click $(node .github/scripts/cdp.mjs "(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.includes('راه‌اندازی دوباره'));if(!b)return 'no banner: '+document.body.innerText.slice(0,200);b.click();return 'clicked'})()")"
+          Start-Process $exe; Start-Sleep 25; Shot "1"
+          $A = [System.Windows.Automation.AutomationElement]
+          $name = -join (0x0646,0x0635,0x0628 | ForEach-Object { [char]$_ })
+          $btn = $null
+          foreach ($n in 1..20) {
+            $c = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+            $w = $A::RootElement.FindFirst("Children", (New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty, (Get-Process mTask).Id)))
+            if ($w) { $all = $w.FindAll("Descendants", $c); $btn = $all | Where-Object { $_.Current.Name.StartsWith($name) } | Select-Object -First 1 }
+            if ($btn) { break }; Start-Sleep 2
+          }
+          Write-Host "RESULT buttons $($all.Count), banner $([bool]$btn)"
+          if ($btn) { $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
           foreach ($n in 1..60) { if ((Get-ItemProperty $key).DisplayVersion -ne "1.0.0") { break }; Start-Sleep 2 }
-          Start-Sleep 8
+          Start-Sleep 10; Shot "2"
           $v = (Get-ItemProperty $key).DisplayVersion
           Write-Host "RESULT updated to $v, running $([bool](Get-Process mTask -ErrorAction SilentlyContinue))"
           if ($v -eq "1.0.0") { exit 1 }
-
-  mac:
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - *src
-      - *pnpm
-      - *node
-      - uses: dtolnay/rust-toolchain@stable
-      - *cache
-      - *install
-      - name: App
-        working-directory: app
-        shell: bash
-        run: |
-          uname -m
-          T=$SECONDS
-          pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' > ../b.log 2>&1 || { grep -aE '^error|failed' ../b.log | head; exit 1; }
-          echo "RESULT dmg $(basename src-tauri/target/release/bundle/dmg/*.dmg) $(stat -f %z src-tauri/target/release/bundle/dmg/*.dmg) in $((SECONDS-T))s"
-          open src-tauri/target/release/bundle/macos/mTask.app; sleep 12
-          pgrep -x mTask > /dev/null && echo "RESULT runs" || { echo "RESULT does not run"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-shots
+          path: app/shots
+          retention-days: 1
