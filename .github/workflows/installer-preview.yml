@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: MJavadSF/mTask
-          ref: feat/v1.6
+          ref: feat/v1.6.1
           token: ${{ secrets.SOURCE_TOKEN }}
           persist-credentials: false
           path: app
@@ -51,7 +51,7 @@ jobs:
         working-directory: app
         shell: bash
         run: |
-          for v in 1.5.0 1.6.0; do
+          for v in 1.6.0 1.6.1; do
             pnpm tauri bundle --bundles nsis --config "{\"version\":\"$v\",\"bundle\":{\"createUpdaterArtifacts\":false}}" 2>&1 | tail -40 | cut -c1-300
           done
           ls -la src-tauri/target/release/bundle/nsis
@@ -60,19 +60,19 @@ jobs:
         shell: pwsh
         run: |
           $d = "$PWD\src-tauri\target\release\bundle\nsis"
-          & .github/scripts/installer-test.ps1 -Old "$d\mTask_1.5.0_x64-setup.exe" -New "$d\mTask_1.6.0_x64-setup.exe" -Out "$PWD\shots"
-      - name: From the published 1.5.0
+          & .github/scripts/installer-test.ps1 -Old "$d\mTask_1.6.0_x64-setup.exe" -New "$d\mTask_1.6.1_x64-setup.exe" -Out "$PWD\shots"
+      - name: From the published 1.6.0
         working-directory: app
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download v1.5.0 -R $env:GITHUB_REPOSITORY -p "*x64-setup.exe" -D old
+          gh release download v1.6.0 -R $env:GITHUB_REPOSITORY -p "*x64-setup.exe" -D old
           $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\mTask"
           Start-Process (Get-ChildItem old\*.exe).FullName "/S" -Wait
           Write-Host "RESULT before: $((Get-ItemProperty $key).DisplayVersion)"
           $exe = "$env:LOCALAPPDATA\mTask\mTask.exe"; Start-Process $exe; Start-Sleep 6
-          $p = Start-Process "src-tauri\target\release\bundle\nsis\mTask_1.6.0_x64-setup.exe" "/P /R /UPDATE" -PassThru
+          $p = Start-Process "src-tauri\target\release\bundle\nsis\mTask_1.6.1_x64-setup.exe" "/P /R /UPDATE" -PassThru
           $done = $p.WaitForExit(60000); Start-Sleep 6
           Write-Host "RESULT after: $((Get-ItemProperty $key).DisplayVersion), finished $done, running $([bool](Get-Process mTask -ErrorAction SilentlyContinue)), entries $((Get-ChildItem (Split-Path $key) | Where-Object { $_.PSChildName -match 'mtask' }).Count)"
       - name: Keep the images
