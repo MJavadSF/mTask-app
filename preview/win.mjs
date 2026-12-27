@@ -17,6 +17,7 @@ const pages = () => b.contexts().flatMap((c) => c.pages());
 const main = pages().find((p) => !p.url().includes("mini"));
 main.on("console", (m) => m.type() === "error" && say("console", m.text().slice(0, 200)));
 shot("w1");
+for (const n of ["جمع کردن پنل کناری", "باز کردن پنل کناری"]) { await main.locator("aside").getByRole("button", { name: n }).click(); await wait(900); shot(n.startsWith("جمع") ? "w1a" : "w1b"); say(n, await main.locator("aside").evaluate((e) => e.offsetWidth)); }
 say("title bar buttons", await main.getByRole("button", { name: "بستن پنجره" }).count());
 const size = () => main.evaluate(() => [innerWidth, innerHeight, outerWidth, outerHeight, screen.availWidth, screen.availHeight].join());
 say("size", await size());

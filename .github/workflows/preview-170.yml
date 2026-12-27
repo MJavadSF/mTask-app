@@ -1,5 +1,5 @@
 name: Preview 1.7.0
-# Temporary: builds feat/v1.7.0 and tries the window on real Windows and macOS. Publishes nothing.
+# Temporary: builds fix/v1.7.1 and tries the window on real Windows and macOS. Publishes nothing.
 on:
   push:
     branches: ["preview-1.7.0"]
@@ -7,7 +7,7 @@ permissions:
   contents: write
 env:
   REPO: MJavadSF/mTask
-  REF: feat/v1.7.0
+  REF: fix/v1.7.1
 jobs:
   desktop:
     strategy:
@@ -56,7 +56,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           npm i --no-save playwright-core > /dev/null
-          curl -sSL -o old.exe https://github.com/MJavadSF/mTask-app/releases/download/v1.6.4/mTask_1.6.4_x64-setup.exe
+          curl -sSL -o old.exe https://github.com/MJavadSF/mTask-app/releases/download/v1.7.0/mTask_1.7.0_x64-setup.exe
           powershell -NoProfile -Command "Start-Process ./old.exe /S -Wait; Start-Process \"\$env:LOCALAPPDATA\mTask\mTask.exe\"; Start-Sleep 12; taskkill /IM mTask.exe /F /T; Start-Sleep 2"
           node preview/win.mjs "$PWD/app/src-tauri/target/release/mTask.exe"
       - name: Try on macOS
