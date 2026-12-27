@@ -47,7 +47,11 @@ jobs:
         working-directory: app
         run: |
           B=--no-bundle; [ "$RUNNER_OS" = macOS ] && B="--bundles app"
-          pnpm tauri build $B --config '{"bundle":{"createUpdaterArtifacts":false}}' > ../b.log 2>&1 || { grep -aE '^error' -A3 ../b.log | head -30; exit 1; }
+          C='{"bundle":{"createUpdaterArtifacts":false}}'
+          # a port to drive the page through, for this test only
+          [ "$RUNNER_OS" = Windows ] && C=$(jq -c '{bundle:{createUpdaterArtifacts:false},app:{windows:(.app.windows|map(.+{additionalBrowserArgs:"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222 --remote-allow-origins=*"}))}}' src-tauri/tauri.windows.conf.json)
+          echo "$C" > ../test.json
+          pnpm tauri build $B --config ../test.json > ../b.log 2>&1 || { grep -aE '^error' -A3 ../b.log | head -30; exit 1; }
       - name: Try on Windows
         if: runner.os == 'Windows'
         run: |
@@ -65,4 +69,5 @@ jobs:
         run: |
           B=shots170-$RUNNER_OS
           git clone -q --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" imgs
+          ls ../shots || exit 0
           cd imgs && git checkout -q --orphan $B && git rm -rfq . && cp ../shots/*.png . && git add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm shots && git push -qf origin $B

@@ -10,7 +10,7 @@ let proc;
 const open = async () => {
   proc = spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222 --remote-allow-origins=*" }, detached: true, stdio: "ignore" });
   for (let i = 0; i < 40; i++) { await wait(1500); try { const b = await chromium.connectOverCDP("http://127.0.0.1:9222"); if (b.contexts()[0]?.pages().length) return b; } catch {} }
-  throw new Error("no page");
+  shot("none"); say("exit", proc.exitCode); throw new Error("no page");
 };
 let b = await open(); await wait(4000);
 const pages = () => b.contexts().flatMap((c) => c.pages());
