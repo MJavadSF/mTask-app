@@ -18,7 +18,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/dark-today.png">
-  <img src="images/light-today.png" alt="صفحه‌ی امروز با نوار زمان روز، افزودن سریع و کارهای امروز" width="100%">
+  <img src="images/light-today.png" alt="صفحه‌ی امروز با حلقه‌ی هدف، نوار زمان روز و کارهای امروز" width="100%">
 </picture>
 
 ## چه کارهایی می‌کند
