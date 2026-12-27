@@ -69,5 +69,5 @@ jobs:
         run: |
           B=shots170-$RUNNER_OS
           git clone -q --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" imgs
-          ls ../shots || exit 0
+          ls shots || exit 0
           cd imgs && git checkout -q --orphan $B && git rm -rfq . && cp ../shots/*.png . && git add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm shots && git push -qf origin $B
