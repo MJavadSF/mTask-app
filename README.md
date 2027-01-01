@@ -150,6 +150,7 @@ xattr -cr /Applications/mTask.app
 | توقف یا ادامه‌ی تایمر، از هر برنامه‌ای | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>Space</kbd> |
 | جستجو و پالت فرمان | <kbd>Ctrl</kbd> <kbd>K</kbd> | <kbd>⌘</kbd> <kbd>K</kbd> |
 | تسک جدید | <kbd>Ctrl</kbd> <kbd>N</kbd> | <kbd>⌘</kbd> <kbd>N</kbd> |
+| قفل کردن برنامه | <kbd>Ctrl</kbd> <kbd>L</kbd> | <kbd>⌘</kbd> <kbd>L</kbd> |
 
 ## پرسش‌های رایج
 
