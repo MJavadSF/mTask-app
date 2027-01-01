@@ -10,6 +10,7 @@ env:
   REF: feat/v1.8.0
 jobs:
   desktop:
+    if: false
     strategy:
       fail-fast: false
       matrix:

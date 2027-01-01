@@ -1,4 +1,4 @@
-import { chromium } from "playwright-core";
+import { _android } from "playwright-core";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 fs.mkdirSync("shots", { recursive: true });
@@ -12,9 +12,9 @@ const start = async () => { sh(`adb shell monkey -p ${P} -c android.intent.categ
 sh("adb logcat -c"); await start(); shot("a1");
 let main;
 const attach = async () => {
-  const pid = sh(`adb shell pidof ${P}`); say("pid", pid);
-  sh(`adb forward tcp:9333 localabstract:webview_devtools_remote_${pid}`);
-  const b = await chromium.connectOverCDP("http://127.0.0.1:9333"); main = b.contexts()[0].pages()[0]; main.setDefaultTimeout(9000);
+  sh("adb shell am force-stop com.google.android.apps.nexuslauncher");
+  const [d] = await _android.devices(); d.setDefaultTimeout(20000);
+  const v = await d.webView({ pkg: P }); main = await v.page(); main.setDefaultTimeout(9000);
   main.on("console", (x) => x.type() === "error" && say("console", x.text().slice(0, 200)));
 };
 const step = async (n, f) => { try { say(n, (await f()) ?? "ok"); } catch (e) { say(n + " FAIL", String(e.message ?? e).split("\n").slice(0, 3).join(" | ")); } await wait(500); shot(n); };
