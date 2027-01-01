@@ -25,7 +25,7 @@ await step("tile", async () => { const c = `${P}/.timer.TimerTile`; const o = [s
 await step("tile-click", async () => { const o = sh(`adb shell cmd statusbar click-tile ${P}/.timer.TimerTile`); await wait(3000); return [o, (await call("list_tasks").catch(() => [])).map?.((t) => t.status)]; });
 sh("adb shell cmd statusbar collapse"); await wait(800);
 await step("biometric", async () => call("lock_status"));
-await step("lock", async () => [await call("lock_set", { current: null, pin: "1234" }), await call("lock_secure", { on: false })]);
+await step("lock", async () => [await call("lock_set", { current: "", pin: "1234" }), await call("lock_secure", { on: false })]);
 sh(`adb shell am force-stop ${P}`); await start(); shot("locked");
 await step("reattach", attach);
 await step("unlock", async () => { await main.getByText("ام‌تسک قفل است").waitFor(); await main.getByLabel("رمز برنامه").fill("1234"); await main.locator("nav").waitFor(); });
