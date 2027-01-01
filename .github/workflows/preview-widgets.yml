@@ -11,12 +11,14 @@ jobs:
         with: { repository: MJavadSF/mTask, ref: fix/v1.8.2, token: "${{ secrets.SOURCE_TOKEN }}", persist-credentials: false, path: app }
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: "8.14.3" }
       - name: Build
         run: |
           W=preview/widgets; M=$W/src/main; mkdir -p $M/java; P=app/src-tauri/plugins/mtask-timer/android/src/main
           cp -r $P/res $M/; cp $P/java/ir/mjavadsf/mtask/timer/*.kt $W/src/Show.kt $M/java/; rm $M/java/TimerPlugin.kt
           sed 's#</application>#<activity android:name="ir.mjavadsf.mtask.timer.Show" android:exported="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application>#' $P/AndroidManifest.xml > $M/AndroidManifest.xml
-          cd $W && gradle -q assembleDebug > b.log 2>&1 || { grep -E '^e: |error:|wrong' -A3 b.log | head -40; exit 1; }
+          cd $W && gradle -q assembleDebug > b.log 2>&1 || { grep -E '^e: |error:|wrong' -A6 b.log | head -40; exit 1; }
           cp build/outputs/apk/debug/*.apk ../../w.apk
       - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
