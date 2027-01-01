@@ -1,5 +1,5 @@
-name: Preview 1.7.0
-# Temporary: builds fix/v1.7.1 and tries the window on real Windows and macOS. Publishes nothing.
+name: Preview
+# Temporary: builds feat/v1.8.0 and tries the window on real Windows and macOS. Publishes nothing.
 on:
   push:
     branches: ["preview-1.7.0"]
@@ -7,7 +7,7 @@ permissions:
   contents: write
 env:
   REPO: MJavadSF/mTask
-  REF: fix/v1.7.1
+  REF: feat/v1.8.0
 jobs:
   desktop:
     strategy:
@@ -56,8 +56,9 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           npm i --no-save playwright-core > /dev/null
-          curl -sSL -o old.exe https://github.com/MJavadSF/mTask-app/releases/download/v1.7.0/mTask_1.7.0_x64-setup.exe
+          curl -sSL -o old.exe https://github.com/MJavadSF/mTask-app/releases/download/v1.7.1/mTask_1.7.1_x64-setup.exe
           powershell -NoProfile -Command "Start-Process ./old.exe /S -Wait; Start-Process \"\$env:LOCALAPPDATA\mTask\mTask.exe\"; Start-Sleep 12; taskkill /IM mTask.exe /F /T; Start-Sleep 2"
+          python preview/old.py
           node preview/win.mjs "$PWD/app/src-tauri/target/release/mTask.exe"
       - name: Try on macOS
         if: runner.os == 'macOS'
@@ -68,6 +69,68 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           B=shots170-$RUNNER_OS
+          git clone -q --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" imgs
+          ls shots || exit 0
+          cd imgs && git checkout -q --orphan $B && git rm -rfq . && cp ../shots/*.png . && git add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm shots && git push -qf origin $B
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.REPO }}
+          ref: ${{ env.REF }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+          path: app
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+          key: preview170
+      - run: pnpm install --frozen-lockfile
+        working-directory: app
+      - name: Build
+        working-directory: app
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          pnpm tauri android init --ci > ../i.log 2>&1
+          cp -r src-tauri/icons/android/. src-tauri/gen/android/app/src/main/res/
+          pnpm tauri android build --apk --target x86_64 --ci --features tauri/devtools > ../b.log 2>&1 || { grep -aE '^error|^e: |FAILED|What went wrong' -A3 ../b.log | head -40; exit 1; }
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          keytool -genkeypair -keystore ../t.jks -storepass testtest -keypass testtest -alias t -keyalg RSA -validity 30 -dname CN=t 2>/dev/null
+          "$BT/zipalign" -f -p 4 "$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*unsigned*.apk' | head -1)" ../a.apk
+          "$BT/apksigner" sign --ks ../t.jks --ks-pass pass:testtest --out ../test.apk ../a.apk
+          cd .. && npm i --no-save playwright-core > /dev/null
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          script: node preview/android.mjs
+      - name: Keep the pictures
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          B=shots170-Android
           git clone -q --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" imgs
           ls shots || exit 0
           cd imgs && git checkout -q --orphan $B && git rm -rfq . && cp ../shots/*.png . && git add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm shots && git push -qf origin $B

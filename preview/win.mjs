@@ -5,40 +5,34 @@ const exe = process.argv[2];
 fs.mkdirSync("shots", { recursive: true });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (n) => execFileSync("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($m).CopyFromScreen(0,0,0,0,$m.Size); $m.Save("$PWD/shots/${n}.png")`]);
-const say = (n, v) => console.log("RESULT", n, v);
+const say = (n, v) => console.log("RESULT", n, typeof v === "string" ? v : JSON.stringify(v));
 let proc;
 const open = async () => {
-  proc = spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222 --remote-allow-origins=*" }, detached: true, stdio: "ignore" });
+  proc = spawn(exe, { detached: true, stdio: "ignore" });
   for (let i = 0; i < 40; i++) { await wait(1500); try { const b = await chromium.connectOverCDP("http://127.0.0.1:9222"); if (b.contexts()[0]?.pages().length) return b; } catch {} }
   shot("none"); say("exit", proc.exitCode); throw new Error("no page");
 };
-let b = await open(); await wait(4000);
-const pages = () => b.contexts().flatMap((c) => c.pages());
-const main = pages().find((p) => !p.url().includes("mini"));
-main.on("console", (m) => m.type() === "error" && say("console", m.text().slice(0, 200)));
-shot("w1");
-for (const n of ["جمع کردن پنل کناری", "باز کردن پنل کناری"]) { await main.locator("aside").getByRole("button", { name: n }).click(); await wait(900); shot(n.startsWith("جمع") ? "w1a" : "w1b"); say(n, await main.locator("aside").evaluate((e) => e.offsetWidth)); }
-say("title bar buttons", await main.getByRole("button", { name: "بستن پنجره" }).count());
-const size = () => main.evaluate(() => [innerWidth, innerHeight, outerWidth, outerHeight, screen.availWidth, screen.availHeight].join());
-say("size", await size());
-const q = main.getByRole("combobox", { name: "افزودن سریع تسک" });
-for (const t of ["طراحی صفحه‌ی گزارش فردا ۲ ساعت", "تماس با بیمه", "نوشتن مستندات !زیاد"]) { await q.fill(t); await q.press("Enter"); await wait(700); }
-await q.fill("بازبینی کد ۱ ساعت"); await q.press("Control+Enter"); await wait(1500); shot("w2");
-await main.getByRole("button", { name: "تمام صفحه" }).click(); await wait(1500); say("maximised", await size()); shot("w3");
-await main.getByRole("button", { name: "برگشت به اندازه‌ی قبل" }).click(); await wait(1200); say("restored", await size());
-await main.getByRole("button", { name: "پنجره‌ی کوچک همیشه رو" }).click(); await wait(5000);
-let mini = pages().find((p) => p.url().includes("mini")); say("mini", !!mini); shot("w4");
-if (mini) {
-  await mini.mouse.move(100, 30); await wait(600); await mini.getByRole("button", { name: "کارهای دیگر" }).click(); await wait(1200); shot("w5"); say("mini size open", await mini.evaluate(() => innerWidth + "x" + innerHeight));
-  await mini.getByRole("button", { name: "بستن فهرست" }).click(); await wait(800); say("mini size shut", await mini.evaluate(() => innerWidth + "x" + innerHeight));
-}
-await main.locator("aside").getByRole("button", { name: "تنظیمات" }).click(); await wait(800);
-await main.getByRole("button", { name: "مدیریت برنامه" }).click(); await wait(1200); await main.getByRole("button", { name: "بررسی و مرتب‌سازی" }).click(); await wait(1200);
-say("tidy", await main.getByText("پایگاه داده سالم است").count()); shot("w6");
-await main.getByRole("button", { name: /^اعلان‌ها/ }).first().click(); await wait(500); await main.getByRole("button", { name: "یک ساعت سکوت" }).click(); await wait(500); say("muted", await main.getByText("پیام‌ها فقط اینجا جمع می‌شوند").count()); await main.keyboard.press("Escape");
-await main.getByRole("button", { name: "کوچک کردن پنجره" }).click(); await wait(1200); shot("w7");
-await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("show_main_window")); await wait(1000);
-await main.getByRole("button", { name: "بستن پنجره", exact: true }).click(); await wait(2500); shot("w8"); say("alive after close", proc.exitCode === null);
-execFileSync("taskkill", ["/IM", "mTask.exe", "/F", "/T"]); await wait(2500);
-b = await open(); await wait(3500); say("mini comes back", pages().some((p) => p.url().includes("mini"))); shot("w9");
+const kill = async () => { execFileSync("taskkill", ["/IM", "mTask.exe", "/F", "/T"]); await wait(2500); };
+const pageOf = (b) => { const m = b.contexts().flatMap((c) => c.pages()).find((p) => !p.url().includes("mini")); m.setDefaultTimeout(9000); m.on("console", (x) => x.type() === "error" && say("console", x.text().slice(0, 200))); return m; };
+let main = pageOf(await open()); await wait(4000);
+const step = async (n, f) => { try { say(n, (await f()) ?? "ok"); } catch (e) { say(n + " FAIL", String(e.message ?? e).split("\n").slice(0, 3).join(" | ")); } shot(n); };
+const call = (c, a) => main.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a).catch((e) => ({ error: String(e?.message ?? e) })), [c, a]);
+await step("upgrade", async () => { const t = await call("list_tasks"); return t.map((x) => [x.title, x.totalMs ?? x.total_ms ?? x.trackedMs]); });
+await step("note", async () => { const t = (await call("list_tasks"))[0]; return [await call("task_history", { taskUid: t.uid }), (await call("list_items")).length]; });
+await step("lan", async () => { const s = await call("sync_place_connect", { input: { kind: "host" } }); await wait(2500); const n = await call("sync_place_now"); return [s.error, s.place?.code?.length, s.place?.addresses, n.error ?? n.place]; });
+await step("lan-port", async () => { const r = await fetch("http://127.0.0.1:47821/"); return r.status; });
+await step("lan-off", async () => (await call("sync_place_disconnect")).error);
+fs.mkdirSync("C:/sync", { recursive: true });
+await step("folder", async () => { const s = await call("sync_place_connect", { input: { kind: "folder", address: "C:/sync", password: "a long password" } }); await wait(2500); await call("sync_place_now"); return [s.error, fs.readdirSync("C:/sync", { recursive: true }).length, fs.readdirSync("C:/sync/mTask/data").some((f) => fs.readFileSync("C:/sync/mTask/data/" + f, "utf8").includes("old 1"))]; });
+await step("settings", async () => { await main.locator("aside").getByRole("button", { name: "تنظیمات" }).click(); await wait(900); });
+await step("lock-set", async () => { await main.getByRole("button", { name: /قفل برنامه/ }).first().click(); await main.getByRole("button", { name: "گذاشتن رمز" }).click(); await main.getByLabel("رمز تازه", { exact: true }).fill("1234"); await main.getByLabel("تکرار رمز تازه").fill("1234"); await main.getByRole("button", { name: "ذخیره", exact: true }).click(); await wait(900); return call("lock_status"); });
+await step("locked", async () => { await main.getByRole("button", { name: "قفل کن" }).click(); await wait(900); await main.keyboard.type("99"); });
+await step("wrong", async () => { await main.keyboard.type("99"); await main.getByText("رمز درست نیست").waitFor(); });
+await step("opened", async () => { await main.keyboard.type("1234"); await main.getByRole("button", { name: "قفل کن" }).waitFor(); });
+await step("window-buttons", async () => { await main.getByRole("button", { name: "قفل کن" }).click(); await wait(600); await main.getByRole("dialog").getByRole("button", { name: "تمام صفحه" }).click(); await wait(1200); return main.evaluate(() => [innerWidth, innerHeight]); });
+await kill(); main = pageOf(await open()); await wait(3500);
+await step("locked-at-start", async () => { await main.getByText("ام‌تسک قفل است").waitFor(); const t = await call("list_tasks"); return ["tasks while locked", Array.isArray(t) ? t.length : t]; });
+await step("opened-at-start", async () => { await main.keyboard.type("1234"); await main.locator("aside nav").waitFor(); });
+for (const [n, k] of [["plan", "برنامه‌ی هفته"], ["line", "خط زمانی"]]) await step(n, async () => { await main.locator("aside").getByRole("button", { name: "تقویم" }).click(); await main.getByRole("radio", { name: k }).click(); await wait(800); });
+await step("sealed-place-after-restart", async () => { const s = await call("sync_place_now"); return s.error ?? s.place; });
 process.exit(0);
