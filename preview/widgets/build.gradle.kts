@@ -3,7 +3,7 @@ android {
   namespace = "ir.mjavadsf.mtask.timer"
   compileSdk = 36
   defaultConfig { applicationId = "ir.mjavadsf.mtask"; minSdk = 24; targetSdk = 36; versionCode = 1; versionName = "1" }
-  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+  compileOptions { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }
   lint { abortOnError = false }
 }
 kotlin { jvmToolchain(21) }
