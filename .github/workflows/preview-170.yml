@@ -1,5 +1,5 @@
 name: Preview
-# Temporary: builds feat/v1.8.0 and tries the window on real Windows and macOS. Publishes nothing.
+# Temporary: builds fix/v1.8.2 and tries the window on real Windows and macOS. Publishes nothing.
 on:
   push:
     branches: ["preview-1.7.0"]
@@ -7,7 +7,7 @@ permissions:
   contents: write
 env:
   REPO: MJavadSF/mTask
-  REF: feat/v1.8.0
+  REF: fix/v1.8.2
 jobs:
   desktop:
     if: false
